@@ -2,7 +2,7 @@
 // Pins are drawn, never DOM nodes, so 100+ of them pan at 60fps.
 
 import { NYC_BOUNDS, WALK_CENTER, WALK_ZOOM } from './state.js';
-import { drawShape } from './shapes.js';
+import { drawShape, seedOf } from './shapes.js';
 import { zineStyle, resolveTheme, parseHatchId } from './map_theme.js';
 
 // ---------------------------------------------------------------- map theme
@@ -120,7 +120,6 @@ const RESCUE_ZOOM_BELOW = 12;   // below this a single pin is hard to find, so s
 const RESCUE_ZOOM = 15;
 const CAMERA_MS = 1600;
 const PRESENCE = { cellMs: 420, rippleMs: 380 };
-const COST_OF_COVERING_A_SOFT_MARK = 1000;
 const INK = '#232220';
 
 const PIN_EDGE = '#FFFFFF';
@@ -132,7 +131,6 @@ const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)'
  * Draws one pipe pin in its primary type's shape. A photo with a second kind of pipe gets that kind's
  * silhouette tucked on the upper-right rim; two or more of the same kind show as a twin behind it.
  */
-const seedOf = (id) => { let h = 2166136261; for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
 export function drawPipePin(ctx, pipe, x, y, r, { alpha = 1, emphasised = false, crayon = false } = {}) {
   const base = seedOf(pipe.id);
   const style = (n, extra = {}) => ({ stroke: emphasised ? INK : PIN_EDGE, emphasised, crayon: crayon ? base + n : null, ...extra });
@@ -175,42 +173,11 @@ function drawTeardrop(ctx, x, y, { pulse = 0, hot = false, manual = false }) {
   ctx.restore();
 }
 
-const overlapArea = (a, b) =>
-  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
-  Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-
-/**
- * Chooses where a callout box goes around an anchor: hard obstacles (UI controls, the covered
- * strip, the anchor itself) are forbidden; soft obstacles (other pins) cost a lot. Sticky across frames.
- */
-export function placeCallout({ anchor, size, gap, hard, soft, bounds, previous }) {
-  const { w, h } = size;
-  const candidates = {
-    above: { x: anchor.x - w / 2, y: anchor.y - gap - h },
-    right: { x: anchor.x + gap, y: anchor.y - h / 2 },
-    left: { x: anchor.x - gap - w, y: anchor.y - h / 2 },
-    below: { x: anchor.x - w / 2, y: anchor.y + gap },
-    aboveRight: { x: anchor.x + gap * 0.6, y: anchor.y - gap - h },
-    aboveLeft: { x: anchor.x - gap * 0.6 - w, y: anchor.y - gap - h },
-  };
-  let best = null;
-  for (const [name, pos] of Object.entries(candidates)) {
-    const box = { x: pos.x, y: pos.y, w, h };
-    let cost = name === previous ? -1 : 0;
-    const outside = box.x < bounds.x || box.y < bounds.y || box.x + w > bounds.x + bounds.w || box.y + h > bounds.y + bounds.h;
-    if (outside) cost += 1e7;
-    for (const o of hard) if (overlapArea(box, o) > 0) cost += 1e6;
-    for (const s of soft) if (overlapArea(box, s) > 0) cost += COST_OF_COVERING_A_SOFT_MARK;
-    if (!best || cost < best.cost) best = { name, box, cost };
-  }
-  return best;
-}
-
 /**
  * @param {HTMLElement} container
- * @param {{ getClaps: (id: string) => number, obstacleRoot: HTMLElement }} opts
+ * @param {{ theme?: object }} opts
  */
-export function createPipeMap(container, { getClaps, obstacleRoot, theme: initialTheme = null }) {
+export function createPipeMap(container, { theme: initialTheme = null } = {}) {
   const pad = 0.5;
   const latSpan = NYC_BOUNDS.north - NYC_BOUNDS.south;
   const lngSpan = NYC_BOUNDS.east - NYC_BOUNDS.west;
@@ -268,7 +235,6 @@ export function createPipeMap(container, { getClaps, obstacleRoot, theme: initia
   let pins = [];            // { pipe, appearAt, leaving?: number }
   let selectedId = null;
   let hoverId = null;
-  let hoverCallout = false; // true when the hover comes from the sidebar (the map's own hover has a photo tooltip)
   let candidate = null;     // { id, lng, lat, hasExif, hot }
   let candidatePulseAt = 0;
   let coveredBottomPx = 0;
@@ -302,9 +268,6 @@ export function createPipeMap(container, { getClaps, obstacleRoot, theme: initia
     return easeInOutCubic(Math.max(0, Math.min(1, (now - pin.appearAt) / PRESENCE.cellMs)));
   }
 
-
-  // (Selected and sidebar-hovered pins used to wear a text callout here; the red string to the
-  // print now says which pin it is.)
 
   function draw() {
     const dpr = window.devicePixelRatio || 1;
@@ -415,9 +378,9 @@ export function createPipeMap(container, { getClaps, obstacleRoot, theme: initia
       map.triggerRepaint();
     },
     setSelected(id) { if (id !== selectedId) { selectedId = id; map.triggerRepaint(); } },
-    setHover(id, { callout = false } = {}) {
-      if (id === hoverId && callout === hoverCallout) return;
-      hoverId = id; hoverCallout = Boolean(id) && callout;
+    setHover(id) {
+      if (id === hoverId) return;
+      hoverId = id;
       map.triggerRepaint();
     },
     setCandidate(c) {

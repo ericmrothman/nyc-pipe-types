@@ -3,6 +3,9 @@
 
 import { TYPE_BY_KEY } from './state.js';
 
+/** A stable 32-bit number for a string (FNV-1a): the same pipe always gets the same wobble or tilt. */
+export const seedOf = (id) => { let h = 2166136261; for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
+
 const INK = '#232220';
 const f = (n) => Number(n.toFixed(2));
 
